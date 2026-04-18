@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -33,6 +34,8 @@ C_PRIMARY = "\033[38;5;99m"       # ~#5D5DFD purple
 C_SUCCESS = "\033[38;5;114m"      # soft green
 C_WARN = "\033[38;5;214m"         # amber
 C_MUTED = "\033[38;5;244m"        # grey
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def clear_screen() -> None:
@@ -68,6 +71,11 @@ def fmt_duration(ms) -> str:
     if s < 60:
         return f"{s:.1f}s"
     return f"{int(s//60)}m{int(s%60):02d}s"
+
+
+def pad_left_ansi(s: str, width: int) -> str:
+    visible = len(ANSI_RE.sub("", s))
+    return " " * max(0, width - visible) + s
 
 
 def query_messages(db_path: Path, project_filter):
@@ -142,6 +150,7 @@ def latest_session(messages):
     agg["last_provider"] = last["provider"]
     agg["last_latency_ms"] = (last["time_completed"] or last["time_updated"]) - last["time_created"]
     agg["last_cost"] = last["cost"]
+    agg["last_reasoning"] = last["reasoning"]
     agg["last_total"] = last["total"]
     return agg
 
@@ -151,7 +160,7 @@ def render(totals, session, baseline, project, refresh_s):
     bar = "-" * width
 
     def row(label, val, color=C_RESET):
-        return f"  {C_MUTED}{label:<28}{C_RESET} {color}{val:>30}{C_RESET}"
+        return f"  {C_MUTED}{label:<28}{C_RESET} {color}{pad_left_ansi(str(val), 30)}{C_RESET}"
 
     out = []
     title = "TOKEN DASHBOARD"
@@ -169,6 +178,7 @@ def render(totals, session, baseline, project, refresh_s):
 
     c_in = delta("input")
     c_out = delta("output")
+    c_reasoning = delta("reasoning")
     c_total = delta("total")
     c_cost = delta("cost")
     c_cache_r = delta("cache_read")
@@ -181,9 +191,10 @@ def render(totals, session, baseline, project, refresh_s):
     out.append(row("Messages", fmt_num(c_count), C_PRIMARY))
     out.append(row("Input tokens", fmt_num(c_in), C_SUCCESS))
     out.append(row("Output tokens", fmt_num(c_out), C_SUCCESS))
+    out.append(row("Reasoning tokens", fmt_num(c_reasoning), C_SUCCESS))
+    out.append(row("Cache read tokens", fmt_num(c_cache_r), C_MUTED))
+    out.append(row("Cache write tokens", fmt_num(c_cache_w), C_MUTED))
     out.append(row("Total tokens", f"{C_BOLD}{fmt_num(c_total)}{C_RESET}", C_WARN))
-    out.append(row("Cache read", fmt_num(c_cache_r), C_MUTED))
-    out.append(row("Cache write", fmt_num(c_cache_w), C_MUTED))
     out.append(row("Cost (USD)", f"{C_BOLD}{fmt_cost(c_cost)}{C_RESET}", C_WARN))
     out.append("")
 
@@ -196,7 +207,9 @@ def render(totals, session, baseline, project, refresh_s):
         out.append(row("Messages in session", fmt_num(session["count"]), C_RESET))
         out.append(row("Session input", fmt_num(session["input"]), C_RESET))
         out.append(row("Session output", fmt_num(session["output"]), C_RESET))
+        out.append(row("Session reasoning", fmt_num(session["reasoning"]), C_RESET))
         out.append(row("Session cost", fmt_cost(session["cost"]), C_RESET))
+        out.append(row("Last message reasoning", fmt_num(session["last_reasoning"]), C_SUCCESS))
         out.append(row("Last message tokens", fmt_num(session["last_total"]), C_SUCCESS))
         out.append(row("Last message cost", fmt_cost(session["last_cost"]), C_SUCCESS))
         out.append(row("Last message latency", fmt_duration(session["last_latency_ms"]), C_SUCCESS))
